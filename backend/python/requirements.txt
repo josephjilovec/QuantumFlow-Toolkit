@@ -1,8 +1,29 @@
+# Core dependencies
 fastapi==0.112.0
-uvicorn==0.30.1
+uvicorn[standard]==0.30.1
+pydantic==2.5.0
+pydantic-settings==2.1.0
+
+# Database
+sqlite3  # Built-in
+
+# Workflow engine
 networkx==3.3
+
+# Machine learning (for classical tasks)
 torch==2.4.0
+
+# Quantum computing frameworks
 cirq==1.5.0
 qiskit==1.2.0
 pennylane==0.36.0
+
+# Testing
 pytest==8.2.2
+pytest-asyncio==0.23.3
+pytest-cov==4.1.0
+
+# Development
+black==24.1.1
+flake8==7.0.0
+mypy==1.8.0

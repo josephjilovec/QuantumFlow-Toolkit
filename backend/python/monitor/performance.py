@@ -1,159 +1,171 @@
+"""
+Performance monitoring for workflow execution.
+Tracks and stores performance metrics for tasks.
+"""
 import sqlite3
 import time
-import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from pathlib import Path
-import json
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from datetime import datetime
 
-# Set up logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+from backend.python.core.entities import PerformanceMetrics
+from backend.python.core.logging_config import get_logger
+from backend.python.core.exceptions import DatabaseError
+from backend.python.config import get_settings
 
-# FastAPI app for performance metrics API
-app = FastAPI()
-
-# Pydantic model for API response
-class MetricsResponse(BaseModel):
-    workflow_id: int
-    task_id: int
-    runtime: float
-    circuit_depth: Optional[int] = None
-    shots: Optional[int] = None
+logger = get_logger(__name__)
 
 class PerformanceMonitor:
-    """Tracks and stores performance metrics for hybrid workflows."""
+    """
+    Tracks and stores performance metrics for hybrid workflows.
+    """
     
-    def __init__(self, db_path: str = 'workflows.db'):
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: Optional[str] = None):
+        """
+        Initialize performance monitor.
+        
+        Args:
+            db_path: Path to SQLite database (defaults to config value)
+        """
+        settings = get_settings()
+        self.db_path = Path(db_path or settings.database_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = None
         self._init_db()
     
     def _init_db(self) -> None:
         """Initialize SQLite table for performance metrics."""
         try:
-            self.conn = sqlite3.connect(self.db_path)
+            self.conn = sqlite3.connect(
+                str(self.db_path),
+                check_same_thread=False,
+                timeout=30.0
+            )
+            self.conn.row_factory = sqlite3.Row
+            
             cursor = self.conn.cursor()
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS performance_metrics (
-                    workflow_id INTEGER,
-                    task_id INTEGER,
-                    runtime REAL,
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workflow_id INTEGER NOT NULL,
+                    task_id INTEGER NOT NULL,
+                    runtime REAL NOT NULL,
                     circuit_depth INTEGER,
                     shots INTEGER,
-                    timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (workflow_id, task_id)
+                    memory_usage INTEGER,
+                    cpu_usage REAL,
+                    timestamp TEXT NOT NULL,
+                    UNIQUE(workflow_id, task_id)
                 )
             ''')
+            
+            # Create index
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_metrics_workflow 
+                ON performance_metrics(workflow_id)
+            ''')
+            
             self.conn.commit()
             logger.info(f"Initialized performance_metrics table in {self.db_path}")
         except sqlite3.Error as e:
             logger.error(f"Failed to initialize database: {str(e)}")
-            raise
+            raise DatabaseError(f"Database initialization failed: {str(e)}")
     
-    def track_metrics(self, workflow_id: int, task_id: int, task_config: Dict[str, Any]) -> None:
-        """Track performance metrics for a task and store in SQLite."""
-        try:
-            start_time = time.time()
-            task_type = task_config.get('type')
-            config = task_config.get('config', {})
+    def track_metrics(self, metrics: PerformanceMetrics) -> None:
+        """
+        Track performance metrics for a task and store in SQLite.
+        
+        Args:
+            metrics: PerformanceMetrics entity to store
             
-            # Simulate task execution (replace with actual execution in engine.py)
-            circuit_depth = config.get('depth', 0) if task_type == 'quantum' else None
-            shots = config.get('shots', 0) if task_type == 'quantum' else None
-            runtime = time.time() - start_time
-
-            # Store metrics
+        Raises:
+            DatabaseError: If storage fails
+        """
+        try:
             cursor = self.conn.cursor()
             cursor.execute('''
-                INSERT OR REPLACE INTO performance_metrics (workflow_id, task_id, runtime, circuit_depth, shots)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (workflow_id, task_id, runtime, circuit_depth, shots))
+                INSERT OR REPLACE INTO performance_metrics 
+                (workflow_id, task_id, runtime, circuit_depth, shots, memory_usage, cpu_usage, timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                metrics.workflow_id,
+                metrics.task_id,
+                metrics.runtime,
+                metrics.circuit_depth,
+                metrics.shots,
+                metrics.memory_usage,
+                metrics.cpu_usage,
+                metrics.timestamp.isoformat()
+            ))
             self.conn.commit()
-            logger.info(f"Tracked metrics for workflow {workflow_id}, task {task_id}: runtime={runtime:.2f}s")
+            logger.debug(
+                f"Tracked metrics for workflow {metrics.workflow_id}, "
+                f"task {metrics.task_id}: runtime={metrics.runtime:.2f}s"
+            )
         except sqlite3.Error as e:
-            logger.error(f"Error tracking metrics for workflow {workflow_id}, task {task_id}: {str(e)}")
-            raise
+            self.conn.rollback()
+            logger.error(f"Error tracking metrics: {str(e)}")
+            raise DatabaseError(f"Failed to track metrics: {str(e)}")
     
     def get_metrics(self, workflow_id: int, task_id: Optional[int] = None) -> Optional[List[Dict[str, Any]]]:
-        """Retrieve performance metrics for a workflow or specific task."""
+        """
+        Retrieve performance metrics for a workflow or specific task.
+        
+        Args:
+            workflow_id: Workflow ID
+            task_id: Optional task ID for specific task metrics
+            
+        Returns:
+            List of metric dictionaries, or None if not found
+            
+        Raises:
+            DatabaseError: If query fails
+        """
         try:
             cursor = self.conn.cursor()
             if task_id is not None:
                 cursor.execute('''
-                    SELECT workflow_id, task_id, runtime, circuit_depth, shots, timestamp
+                    SELECT workflow_id, task_id, runtime, circuit_depth, shots, 
+                           memory_usage, cpu_usage, timestamp
                     FROM performance_metrics
                     WHERE workflow_id = ? AND task_id = ?
                 ''', (workflow_id, task_id))
             else:
                 cursor.execute('''
-                    SELECT workflow_id, task_id, runtime, circuit_depth, shots, timestamp
+                    SELECT workflow_id, task_id, runtime, circuit_depth, shots,
+                           memory_usage, cpu_usage, timestamp
                     FROM performance_metrics
                     WHERE workflow_id = ?
+                    ORDER BY task_id
                 ''', (workflow_id,))
 
-            results = [
-                {
-                    'workflow_id': row[0],
-                    'task_id': row[1],
-                    'runtime': row[2],
-                    'circuit_depth': row[3],
-                    'shots': row[4],
-                    'timestamp': row[5]
-                }
-                for row in cursor.fetchall()
-            ]
+            results = []
+            for row in cursor.fetchall():
+                results.append({
+                    'workflow_id': row['workflow_id'],
+                    'task_id': row['task_id'],
+                    'runtime': row['runtime'],
+                    'circuit_depth': row['circuit_depth'],
+                    'shots': row['shots'],
+                    'memory_usage': row['memory_usage'],
+                    'cpu_usage': row['cpu_usage'],
+                    'timestamp': row['timestamp']
+                })
+            
             if not results:
-                raise ValueError(f"No metrics found for workflow {workflow_id}")
-            logger.info(f"Retrieved metrics for workflow {workflow_id}")
+                return None
+            
+            logger.debug(f"Retrieved {len(results)} metrics for workflow {workflow_id}")
             return results
-        except (sqlite3.Error, ValueError) as e:
+        except sqlite3.Error as e:
             logger.error(f"Error retrieving metrics: {str(e)}")
-            return None
+            raise DatabaseError(f"Failed to retrieve metrics: {str(e)}")
     
     def close(self) -> None:
         """Close the database connection."""
         try:
             if self.conn:
                 self.conn.close()
-                logger.info("Closed database connection")
-        except sqlite3.Error as e:
+                logger.debug("Closed database connection")
+        except Exception as e:
             logger.error(f"Error closing database connection: {str(e)}")
-
-# FastAPI endpoints
-@app.get("/api/performance/{workflow_id}", response_model=List[MetricsResponse])
-async def get_workflow_metrics(workflow_id: int):
-    """API endpoint to retrieve metrics for a workflow."""
-    monitor = PerformanceMonitor()
-    try:
-        metrics = monitor.get_metrics(workflow_id)
-        if metrics is None:
-            raise HTTPException(status_code=404, detail=f"No metrics found for workflow {workflow_id}")
-        return metrics
-    finally:
-        monitor.close()
-
-@app.get("/api/performance/{workflow_id}/{task_id}", response_model=MetricsResponse)
-async def get_task_metrics(workflow_id: int, task_id: int):
-    """API endpoint to retrieve metrics for a specific task."""
-    monitor = PerformanceMonitor()
-    try:
-        metrics = monitor.get_metrics(workflow_id, task_id)
-        if metrics is None or not metrics:
-            raise HTTPException(status_code=404, detail=f"No metrics found for workflow {workflow_id}, task {task_id}")
-        return metrics[0]
-    finally:
-        monitor.close()
-
-if __name__ == "__main__":
-    # Example usage
-    monitor = PerformanceMonitor()
-    task_config = {
-        'type': 'quantum',
-        'config': {'circuit': 'simple_x', 'shots': 100, 'depth': 5}
-    }
-    monitor.track_metrics(workflow_id=1, task_id=0, task_config=task_config)
-    metrics = monitor.get_metrics(workflow_id=1)
-    print(metrics)
-    monitor.close()
