@@ -5,7 +5,7 @@ pydantic==2.5.0
 pydantic-settings==2.1.0
 
 # Database
-sqlite3  # Built-in
+# sqlite3 is built-in, no need to install
 
 # Workflow engine
 networkx==3.3

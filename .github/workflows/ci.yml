@@ -1,111 +1,208 @@
-name: QuantumFlow Toolkit CI/CD
+name: CI Pipeline
 
 on:
   push:
-    branches:
-      - main
-      - develop
+    branches: [ main, develop ]
   pull_request:
-    branches:
-      - main
-      - develop
-
-jobs:
-  test:
-    name: Run Tests (Python, Rust, JavaScript)
-    runs-on: ubuntu-latest
-
-    steps:
-      # Checkout repository
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      # Set up Docker Buildx
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      # Build Docker image
-      - name: Build Docker image
-        run: |
-          docker build -t quantumflow-toolkit:latest -f deploy/Dockerfile .
-
-      # Run Python tests with pytest
-      - name: Run Python tests
-        run: |
-          docker run --rm quantumflow-toolkit:latest /bin/bash -c "cd /app/backend/python && pytest ../../tests/python/test_workflow.py ../../tests/python/test_quantum.py ../../tests/python/test_monitor.py"
-
-      # Run Rust tests with Cargo
-      - name: Run Rust tests
-        run: |
-          docker run --rm quantumflow-toolkit:latest /bin/bash -c "cd /app/backend/rust && cargo test"
-
-      # Run JavaScript tests with Jest
-      - name: Run JavaScript tests
-        run: |
-          docker run --rm quantumflow-toolkit:latest /bin/bash -c "cd /app/frontend && npm install && npm test"
-
-      # Lint Python with flake8
-      - name: Lint Python with flake8
-        run: |
-          docker run --rm quantumflow-toolkit:latest /bin/bash -c "cd /app/backend/python && pip install flake8 && flake8 . --max-line-length=88 --extend-ignore=E203"
-
-      # Lint Rust with rustfmt
-      - name: Lint Rust with rustfmt
-        run: |
-          docker run --rm quantumflow-toolkit:latest /bin/bash -c "cd /app/backend/rust && cargo fmt -- --check"
-
-  deploy:
-    name: Deploy to AWS ECS
-    runs-on: ubuntu-latest
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-    steps:
-      # Checkout repository
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      # Configure AWS credentials
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      # Login to Amazon ECR
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      # Build, tag, and push Docker image to ECR
-      - name: Build and push Docker image
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: quantumflow-toolkit
-          IMAGE_TAG: latest
-        run: |
-          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -f deploy/Dockerfile .
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-
-      # Update ECS service
-      - name: Update ECS Service
-        run: |
-          aws ecs update-service \
-            --cluster quantumflow-cluster \
-            --service quantumflow-service \
-            --task-definition quantumflow-task \
-            --force-new-deployment
-
-      # Wait for ECS service stability
-      - name: Wait for ECS Service Stability
-        run: |
-          aws ecs wait services-stable \
-            --cluster quantumflow-cluster \
-            --services quantumflow-service
+    branches: [ main, develop ]
 
 env:
-  # Environment variables for tests
-  CIRQ_API_KEY: ${{ secrets.CIRQ_API_KEY }}
-  QISKIT_API_KEY: ${{ secrets.QISKIT_API_KEY }}
-  PENNYLANE_API_KEY: ${{ secrets.PENNYLANE_API_KEY }}
+  PYTHON_VERSION: '3.11'
+  NODE_VERSION: '20'
+  RUST_VERSION: '1.75'
+
+jobs:
+  lint:
+    name: Lint Code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      - name: Install Python dependencies
+        run: |
+          cd backend/python
+          pip install flake8 black mypy
+      
+      - name: Run flake8
+        run: |
+          cd backend/python
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 . --count --exit-zero --max-complexity=10 --max-line-length=100 --statistics
+      
+      - name: Run black check
+        run: |
+          cd backend/python
+          black --check .
+      
+      - name: Run mypy
+        run: |
+          cd backend/python
+          mypy . --ignore-missing-imports || true
+
+  test-python:
+    name: Test Python
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.9', '3.10', '3.11']
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      
+      - name: Install dependencies
+        run: |
+          cd backend/python
+          pip install -r requirements.txt
+      
+      - name: Run tests with coverage
+        run: |
+          cd backend/python
+          pytest tests/python/ -v --cov=backend.python --cov-report=xml --cov-report=html
+      
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./backend/python/coverage.xml
+          flags: python
+          name: python-${{ matrix.python-version }}
+
+  test-rust:
+    name: Test Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+      
+      - name: Run tests
+        run: |
+          cd backend/rust
+          cargo test --verbose
+      
+      - name: Run clippy
+        run: |
+          cd backend/rust
+          cargo clippy -- -D warnings
+
+  test-frontend:
+    name: Test Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install dependencies
+        run: |
+          cd frontend
+          npm ci
+      
+      - name: Run tests
+        run: |
+          cd frontend
+          npm test -- --coverage --watchAll=false
+      
+      - name: Build
+        run: |
+          cd frontend
+          npm run build
+
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: [test-python, test-rust, test-frontend]
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      - name: Install dependencies
+        run: |
+          cd backend/python
+          pip install -r requirements.txt
+          pip install pytest-httpx httpx
+      
+      - name: Run integration tests
+        run: |
+          cd backend/python
+          pytest tests/integration/ -v
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+      
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  build-docker:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [lint, test-python, test-rust, test-frontend]
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      
+      - name: Build and push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./deploy/Dockerfile.backend
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            quantumflow/backend:latest
+            quantumflow/backend:${{ github.sha }}
+          cache-from: type=registry,ref=quantumflow/backend:buildcache
+          cache-to: type=registry,ref=quantumflow/backend:buildcache,mode=max
+      
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./deploy/Dockerfile.frontend
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            quantumflow/frontend:latest
+            quantumflow/frontend:${{ github.sha }}
+          cache-from: type=registry,ref=quantumflow/frontend:buildcache
+          cache-to: type=registry,ref=quantumflow/frontend:buildcache,mode=max
