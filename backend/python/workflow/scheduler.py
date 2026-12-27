@@ -138,7 +138,16 @@ class WorkflowScheduler:
             else:
                 return 0.1
         
-        # Sort by cost (lower cost = higher priority)
-        prioritized = sorted(tasks, key=estimate_cost)
-        
+        # Prioritize only tasks whose dependencies are already scheduled.
+        pending = list(tasks)
+        completed = set()
+        prioritized = []
+        while pending:
+            ready = [task for task in pending if set(task.dependencies) <= completed]
+            if not ready:
+                raise SchedulerError("Missing or cyclic task dependencies")
+            task = min(ready, key=lambda item: (estimate_cost(item), item.id))
+            prioritized.append(task)
+            completed.add(task.id)
+            pending.remove(task)
         return prioritized

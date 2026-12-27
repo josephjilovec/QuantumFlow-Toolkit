@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", env="LOG_LEVEL")
     
     # Server
-    host: str = Field(default="0.0.0.0", env="HOST")
+    host: str = Field(default="127.0.0.1", env="HOST")
     port: int = Field(default=8000, env="PORT")
     frontend_port: int = Field(default=3000, env="FRONTEND_PORT")
     
@@ -65,13 +65,12 @@ class Settings(BaseSettings):
     rust_scheduler_max_latency: float = Field(default=600.0, env="RUST_SCHEDULER_MAX_LATENCY")
     rust_scheduler_max_budget: float = Field(default=100.0, env="RUST_SCHEDULER_MAX_BUDGET")
     
-    @validator("allowed_origins", pre=True)
-    def parse_allowed_origins(cls, v):
-        """Parse comma-separated origins into a list."""
-        if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",") if origin.strip()]
-        return v
-    
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+
+    allowed_hosts: str = "localhost,127.0.0.1,testserver"
+
     @validator("log_level")
     def validate_log_level(cls, v):
         """Validate log level."""
@@ -95,6 +94,7 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
+        extra = "ignore"
 
 
 @lru_cache()

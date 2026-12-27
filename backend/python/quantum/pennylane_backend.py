@@ -68,9 +68,11 @@ class PennyLaneBackend:
             backend_type = config.get('backend_type', 'default.qubit')
             params = config.get('params', [0.5])  # Initial variational parameters
             wires = config.get('wires', 1)
+            if type(wires) is not int or not 1 <= wires <= 8:
+                raise ConfigurationError("Wires must be an integer from 1 to 8")
 
-            if shots <= 0:
-                raise ConfigurationError("Shots must be positive")
+            if type(shots) is not int or not 1 <= shots <= 100000:
+                raise ConfigurationError("Shots must be an integer from 1 to 100000")
             if not isinstance(params, (list, tuple)):
                 raise ConfigurationError("Params must be a list or tuple")
 
@@ -106,7 +108,7 @@ class PennyLaneBackend:
             logger.info(f"Executed circuit '{circuit_type}' with {shots} shots on {backend_type}")
             
             return {
-                'result': result,
+                'result': {str(key): int(value) for key, value in result.items()},
                 'backend': 'pennylane',
                 'backend_type': backend_type,
                 'circuit_type': circuit_type,

@@ -1,9 +1,9 @@
 """
 Health check endpoints.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from datetime import datetime
-from typing import Dict
+from typing import Dict, Any
 
 from backend.python.config import get_settings
 from backend.python.core.logging_config import get_logger
@@ -29,7 +29,7 @@ async def health_check() -> Dict[str, str]:
 
 
 @router.get("/health/ready")
-async def readiness_check() -> Dict[str, str]:
+async def readiness_check() -> Dict[str, Any]:
     """
     Readiness check endpoint.
     Verifies that the application is ready to serve traffic.
@@ -52,11 +52,7 @@ async def readiness_check() -> Dict[str, str]:
         }
     except Exception as e:
         logger.error(f"Readiness check failed: {str(e)}")
-        return {
-            "status": "not_ready",
-            "timestamp": datetime.utcnow().isoformat(),
-            "error": str(e)
-        }
+        raise HTTPException(status_code=503, detail="Database unavailable") from e
 
 
 @router.get("/health/live")

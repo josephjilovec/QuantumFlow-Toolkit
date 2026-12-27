@@ -80,7 +80,10 @@ def get_workflow_use_cases() -> WorkflowUseCases:
     repository = WorkflowRepository()
     executor = TaskExecutor()
     scheduler = WorkflowScheduler() if True else None  # TODO: Add config check
-    return WorkflowUseCases(repository, executor, scheduler)
+    try:
+        yield WorkflowUseCases(repository, executor, scheduler)
+    finally:
+        repository.close()
 
 
 @router.post("", response_model=WorkflowResponse, status_code=201)

@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Qiskit backend for quantum circuit execution.
 Supports local simulation and IBM Quantum cloud execution.
@@ -7,9 +8,8 @@ import logging
 from typing import Dict, Any, Optional
 
 try:
-    from qiskit import QuantumCircuit, Aer, IBMQ
-    from qiskit.execute import execute
-    from qiskit.providers.ibmq import IBMQError
+    from qiskit import QuantumCircuit, transpile
+    from qiskit_aer import AerSimulator
     QISKIT_AVAILABLE = True
 except ImportError:
     QISKIT_AVAILABLE = False
@@ -46,20 +46,8 @@ class QiskitBackend:
         self.backend = None
         self.provider = None
         
-        if self.api_key:
-            try:
-                IBMQ.save_account(self.api_key, overwrite=True)
-                if self.hub and self.project:
-                    self.provider = IBMQ.get_provider(hub=self.hub, project=self.project)
-                else:
-                    self.provider = IBMQ.load_account()
-                logger.info("Initialized QiskitBackend with IBM Quantum provider")
-            except Exception as e:
-                logger.warning(f"Failed to initialize IBM Quantum provider: {str(e)}")
-                self.provider = None
-        else:
-            logger.info("No Qiskit API key provided, using local simulator only")
-    
+        logger.info("Qiskit initialized for local simulation; cloud execution is not supported.")
+
     def execute_qiskit_circuit(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """
         Execute a quantum circuit defined in the workflow config.
@@ -83,8 +71,8 @@ class QiskitBackend:
             shots = config.get('shots', 100)
             backend_type = config.get('backend_type', 'simulator')
             
-            if shots <= 0:
-                raise ConfigurationError("Shots must be positive")
+            if type(shots) is not int or not 1 <= shots <= 100000:
+                raise ConfigurationError("Shots must be an integer from 1 to 100000")
 
             # Build circuit
             circuit = QuantumCircuit(1, 1)
@@ -102,11 +90,8 @@ class QiskitBackend:
             # Execute based on backend type
             if backend_type == 'simulator':
                 result = self._run_simulator(circuit, shots)
-            elif backend_type == 'cloud' and self.provider:
-                backend_id = config.get('backend_id', 'ibmq_qasm_simulator')
-                result = self._run_cloud(circuit, shots, backend_id)
             else:
-                raise BackendError(f"Invalid backend type or missing cloud provider: {backend_type}")
+                raise BackendError("Only local Qiskit simulation is supported; legacy IBMQ cloud integration is retired.")
 
             logger.info(f"Executed circuit '{circuit_type}' with {shots} shots on {backend_type}")
             return {
@@ -134,41 +119,14 @@ class QiskitBackend:
             Job result object
         """
         try:
-            backend = Aer.get_backend('qasm_simulator')
-            job = execute(circuit, backend, shots=shots)
+            backend = AerSimulator()
+            job = backend.run(transpile(circuit, backend), shots=shots)
             result = job.result()
             return result
         except Exception as e:
             logger.error(f"Simulator execution error: {str(e)}", exc_info=True)
             raise BackendError(f"Simulator execution failed: {str(e)}")
     
-    def _run_cloud(self, circuit: QuantumCircuit, shots: int, backend_id: str) -> Any:
-        """
-        Run circuit on IBM Quantum cloud QPU or simulator.
-        
-        Args:
-            circuit: Qiskit circuit to execute
-            shots: Number of repetitions
-            backend_id: IBM Quantum backend identifier
-            
-        Returns:
-            Job result object
-        """
-        try:
-            if not self.provider:
-                raise BackendError("IBM Quantum provider not initialized")
-
-            backend = self.provider.get_backend(backend_id)
-            job = execute(circuit, backend, shots=shots)
-            result = job.result()
-            return result
-        except IBMQError as e:
-            logger.error(f"IBM Quantum API error: {str(e)}", exc_info=True)
-            raise BackendError(f"IBM Quantum API error: {str(e)}")
-        except Exception as e:
-            logger.error(f"Cloud execution error: {str(e)}", exc_info=True)
-            raise BackendError(f"Cloud execution failed: {str(e)}")
-
 if __name__ == "__main__":
     # Example usage
     backend = QiskitBackend()

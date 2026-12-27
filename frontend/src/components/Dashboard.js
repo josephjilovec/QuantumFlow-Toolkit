@@ -12,6 +12,8 @@ import {
   Legend,
 } from 'chart.js';
 
+const api = axios.create({ baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8000' });
+
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
 function Dashboard() {
@@ -24,12 +26,15 @@ function Dashboard() {
     const fetchData = async () => {
       try {
         // Fetch workflow statuses
-        const workflowResponse = await axios.get('/api/workflows');
+        const workflowResponse = await api.get('/api/workflows');
         setWorkflows(workflowResponse.data);
 
         // Fetch performance metrics
-        const metricsResponse = await axios.get('/api/performance');
-        setMetrics(metricsResponse.data);
+        const groups = await Promise.all(workflowResponse.data.map(async w => {
+          try { return (await api.get(`/api/performance/${w.workflow_id}`)).data; }
+          catch (err) { if (err.response?.status === 404) return []; throw err; }
+        }));
+        setMetrics(groups.flat());
         setLoading(false);
       } catch (err) {
         setError(`Failed to fetch data: ${err.response?.data?.detail || err.message}`);
@@ -42,7 +47,7 @@ function Dashboard() {
 
   // Prepare chart data for runtime visualization
   const chartData = {
-    labels: metrics.map((m) => `Task ${m.task_id}`),
+    labels: metrics.map((m) => `Workflow ${m.workflow_id}, task ${m.task_id}`),
     datasets: [
       {
         label: 'Runtime (seconds)',

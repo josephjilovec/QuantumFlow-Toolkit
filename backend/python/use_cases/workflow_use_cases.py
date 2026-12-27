@@ -4,6 +4,9 @@ Implements application-specific business logic.
 """
 from typing import List, Optional
 from datetime import datetime
+from time import perf_counter
+from backend.python.monitor.performance import PerformanceMonitor
+from backend.python.core.entities import PerformanceMetrics
 
 from backend.python.core.entities import Workflow, Task, TaskType, WorkflowStatus, TaskStatus
 from backend.python.core.exceptions import WorkflowError, ValidationError, TaskExecutionError
@@ -58,6 +61,10 @@ class WorkflowUseCases:
                     task_type = TaskType(task_dict.get("type"))
                     config = task_dict.get("config", {})
                     dependencies = task_dict.get("dependencies", [])
+                    if not isinstance(config, dict) or not config:
+                        raise ValueError("Task config must be a nonempty object")
+                    if not isinstance(dependencies, list) or any(type(dep) is not int or dep < 0 or dep >= i for dep in dependencies):
+                        raise ValueError("Dependencies must refer to earlier task indices")
                     
                     task = Task(
                         id=i,
@@ -144,7 +151,15 @@ class WorkflowUseCases:
                     task.started_at = datetime.utcnow()
                     self.workflow_repository.update(workflow)
                     
+                    start = perf_counter()
                     result = self.task_executor.execute(task)
+                    runtime = perf_counter() - start
+                    if hasattr(self.workflow_repository, "db_path"):
+                        monitor = PerformanceMonitor(str(self.workflow_repository.db_path))
+                        try:
+                            monitor.track_metrics(PerformanceMetrics(workflow_id=workflow_id, task_id=task.id, runtime=runtime, shots=result.get("shots") if isinstance(result, dict) else None))
+                        finally:
+                            monitor.close()
                     
                     task.status = TaskStatus.COMPLETED
                     task.result = result
@@ -174,7 +189,7 @@ class WorkflowUseCases:
             
         except (WorkflowError, TaskExecutionError):
             # Update workflow status to failed
-            if 'workflow' in locals():
+            if 'workflow' in locals() and workflow is not None:
                 workflow.status = WorkflowStatus.FAILED
                 self.workflow_repository.update(workflow)
             raise

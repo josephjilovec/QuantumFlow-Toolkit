@@ -59,7 +59,7 @@ def create_workflow(name: str, tasks_file: str):
         click.echo(f"Workflow '{name}' created successfully with ID: {workflow_id}")
     except Exception as e:
         logger.error(f"Error creating workflow: {str(e)}", exc_info=True)
-        click.echo(f"Error: {str(e)}", err=True)
+        raise click.ClickException(str(e)) from e
     finally:
         if 'repository' in locals():
             repository.close()
@@ -85,7 +85,7 @@ def run_workflow(id: int):
         click.echo(json.dumps(result, indent=2))
     except Exception as e:
         logger.error(f"Error running workflow {id}: {str(e)}", exc_info=True)
-        click.echo(f"Error: {str(e)}", err=True)
+        raise click.ClickException(str(e)) from e
     finally:
         if 'repository' in locals():
             repository.close()
@@ -113,7 +113,7 @@ def monitor_workflow(id: int):
         click.echo(json.dumps(status, indent=2))
     except Exception as e:
         logger.error(f"Error monitoring workflow {id}: {str(e)}", exc_info=True)
-        click.echo(f"Error: {str(e)}", err=True)
+        raise click.ClickException(str(e)) from e
     finally:
         if 'repository' in locals():
             repository.close()

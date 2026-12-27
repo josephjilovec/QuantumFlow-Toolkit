@@ -4,6 +4,7 @@ Tests the full workflow from API to execution.
 """
 import pytest
 import httpx
+import pytest_asyncio
 import json
 from pathlib import Path
 import tempfile
@@ -25,10 +26,13 @@ def test_db():
     shutil.rmtree(db_dir)
 
 
-@pytest.fixture
-def client():
+@pytest_asyncio.fixture
+async def client(test_db, monkeypatch):
     """Create a test client."""
-    return httpx.AsyncClient(app=app, base_url="http://test")
+    from backend.python.config import get_settings
+    monkeypatch.setattr(get_settings(), "database_path", test_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        yield client
 
 
 @pytest.fixture

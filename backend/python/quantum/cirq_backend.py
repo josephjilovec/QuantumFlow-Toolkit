@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Cirq backend for quantum circuit execution.
 Supports local simulation and Google Quantum Engine.
@@ -89,8 +90,8 @@ class CirqBackend:
             shots = config.get('shots', 100)
             backend_type = config.get('backend_type', 'simulator')
             
-            if shots <= 0:
-                raise ConfigurationError("Shots must be positive")
+            if type(shots) is not int or not 1 <= shots <= 100000:
+                raise ConfigurationError("Shots must be an integer from 1 to 100000")
             
             # Build circuit
             qubit = NamedQubit('q0')
@@ -105,6 +106,8 @@ class CirqBackend:
                 circuit.append(cirq.CNOT(qubit1, qubit2))
             else:
                 raise ConfigurationError(f"Unsupported circuit type: {circuit_type}")
+
+            circuit.append(cirq.measure(*sorted(circuit.all_qubits()), key="result"))
 
             # Execute based on backend type
             if backend_type == 'simulator':
@@ -147,8 +150,8 @@ class CirqBackend:
             result = self.simulator.run(circuit, repetitions=shots)
             
             # Convert histogram to dictionary
-            histogram = result.histogram(key='q0')
-            return {str(k): int(v) for k, v in histogram.items()}
+            histogram = result.histogram(key='result')
+            return {format(k, f"0{len(circuit.all_qubits())}b"): int(v) for k, v in histogram.items()}
         except Exception as e:
             logger.error(f"Simulator execution error: {str(e)}", exc_info=True)
             raise BackendError(f"Simulator execution failed: {str(e)}")
