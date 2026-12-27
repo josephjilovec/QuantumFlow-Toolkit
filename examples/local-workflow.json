@@ -1,0 +1,6 @@
+[
+  {"type":"classical","config":{"operation":"preprocess","data":[1,2,3]}},
+  {"type":"quantum","config":{"backend":"cirq","circuit":"bell_state","shots":100}},
+  {"type":"quantum","config":{"backend":"qiskit","circuit":"simple_x","shots":100}},
+  {"type":"quantum","config":{"backend":"pennylane","circuit":"simple_variational","params":[0.5],"shots":100}}
+]

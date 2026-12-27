@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import axios from 'axios';
 import { DragDropContext, Droppable, Draggable } from 'react-beautiful-dnd';
 
+const api = axios.create({ baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8000' });
+
 const initialTasks = [
-  { id: 'task-1', type: 'classical', config: { operation: 'preprocess', data: [] } },
+  { id: 'task-1', type: 'classical', config: { operation: 'preprocess', data: [1, 2, 3] } },
   { id: 'task-2', type: 'quantum', config: { circuit: 'simple_x', shots: 100, backend: 'cirq' } },
 ];
 
@@ -12,6 +14,8 @@ function WorkflowDesigner() {
   const [tasks, setTasks] = useState(initialTasks);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const [createdId, setCreatedId] = useState(null);
+  const [running, setRunning] = useState(false);
 
   const onDragEnd = (result) => {
     if (!result.destination) return;
@@ -26,7 +30,7 @@ function WorkflowDesigner() {
       id: `task-${tasks.length + 1}`,
       type,
       config: type === 'classical' 
-        ? { operation: 'preprocess', data: [] }
+        ? { operation: 'preprocess', data: [1, 2, 3] }
         : { circuit: 'simple_x', shots: 100, backend: 'cirq' },
     };
     setTasks([...tasks, newTask]);
@@ -44,10 +48,11 @@ function WorkflowDesigner() {
       return;
     }
     try {
-      const response = await axios.post('/api/workflows', {
+      const response = await api.post('/api/workflows', {
         name: workflowName,
         tasks,
       });
+      setCreatedId(response.data.workflow_id);
       setSuccess(`Workflow '${workflowName}' created with ID: ${response.data.workflow_id}`);
       setError(null);
       setWorkflowName('');
@@ -148,7 +153,7 @@ function WorkflowDesigner() {
                             <label className="block text-sm text-gray-600">Backend</label>
                             <select
                               value={task.config.backend}
-                              onChange={(e) => updateTaskConfig(task.id, 'backend', e.target.value)}
+                              onChange={(e) => setTasks(tasks.map(t => t.id === task.id ? {...t, config: {...t.config, backend: e.target.value, circuit: e.target.value === 'pennylane' ? 'simple_variational' : 'simple_x'}} : t))}
                               className="mt-1 block w-full p-2 border border-gray-300 rounded-md"
                             >
                               <option value="cirq">Cirq</option>
@@ -174,6 +179,12 @@ function WorkflowDesigner() {
       >
         Save Workflow
       </button>
+      {createdId && <button disabled={running} onClick={async () => {
+        setRunning(true); setError(null);
+        try { const {data} = await api.post(`/api/workflows/${createdId}/execute`); setSuccess(`Workflow ${createdId}: ${data.status}. Open Dashboard for results and metrics.`); }
+        catch (err) { setError(err.response?.data?.error || err.message); }
+        finally {setRunning(false);}
+      }}>{running ? 'Running...' : 'Run saved workflow'}</button>}
     </div>
   );
 }

@@ -26,15 +26,15 @@ app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="QuantumFlow Toolkit - Hybrid quantum-classical workflow orchestration",
-    docs_url="/api/docs" if settings.debug else None,
-    redoc_url="/api/redoc" if settings.debug else None,
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
 )
 
 # Security middleware
 if settings.cors_enabled:
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.allowed_origins,
+        allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["*"],
@@ -44,7 +44,7 @@ if settings.cors_enabled:
 # Trusted host middleware
 app.add_middleware(
     TrustedHostMiddleware,
-    allowed_hosts=["*"] if settings.debug else settings.allowed_origins
+    allowed_hosts=[host.strip() for host in settings.allowed_hosts.split(",")]
 )
 
 # Request timing middleware

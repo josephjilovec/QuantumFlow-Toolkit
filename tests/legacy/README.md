@@ -1,0 +1,1 @@
+These historical prototype tests reference removed WorkflowEngine interfaces, the retired IBMQ SDK and an old monitor app. They are retained for reference, not part of the maintained pytest suite. Current tests under tests/python cover the active entities, execution, persistence, HTTP routes and local simulators. Cloud, Rust and historical APIs are not certified by these tests.

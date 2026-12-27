@@ -75,14 +75,13 @@ class TaskExecutor:
             
             if operation == 'preprocess':
                 # PyTorch preprocessing example
-                import torch
+                import statistics
+                import math
                 data = config.get('data', [1.0, 2.0, 3.0])
-                if not isinstance(data, list):
-                    raise ValueError("Data must be a list")
+                if not isinstance(data, list) or not data or not all(type(x) in (int, float) and math.isfinite(x) for x in data):
+                    raise ValueError("Data must be a nonempty list of finite numbers")
                 
-                tensor = torch.tensor(data, dtype=torch.float32)
-                result = torch.mean(tensor).item()
-                return result
+                return statistics.fmean(data)
             
             elif operation == 'transform':
                 # Data transformation example
