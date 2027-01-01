@@ -178,13 +178,61 @@ class WorkflowRepository:
         try:
             with self.conn:
                 cursor = self.conn.execute(
-                    "UPDATE workflows SET status=?, started_at=? WHERE id=? AND status=?",
+                    "UPDATE workflows SET status=?, started_at=COALESCE(started_at, ?) WHERE id=? AND status=?",
                     (WorkflowStatus.RUNNING.value, started_at.isoformat(), workflow_id,
                      WorkflowStatus.PENDING.value),
                 )
                 return cursor.rowcount == 1
         except sqlite3.Error as exc:
             raise DatabaseError("Failed to claim workflow") from exc
+
+    def recover_interrupted(self, workflow_id: int, recovered_at: datetime) -> Optional[Workflow]:
+        """Reconcile a stopped worker's durable checkpoint without replay.
+
+        The caller must first ensure that all workers capable of writing this
+        workflow have stopped. The database cannot prove worker liveness.
+        An immediate transaction prevents competing recovery/claim requests
+        from changing the row during reconciliation.
+        """
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            workflow = self.get_by_id(workflow_id)
+            if workflow is None or workflow.status != WorkflowStatus.RUNNING:
+                self.conn.rollback()
+                return None
+
+            # RUNNING means an execution might have occurred without a
+            # durable result. Treat its outcome as unknown, never as pending.
+            uncertain = [
+                task for task in workflow.tasks if task.status == TaskStatus.RUNNING
+            ]
+            if uncertain:
+                for task in uncertain:
+                    task.status = TaskStatus.FAILED
+                    task.error = (
+                        "Interrupted with unknown execution outcome; "
+                        "manual reconciliation required before any replay"
+                    )
+                    task.completed_at = recovered_at
+
+            if uncertain or any(task.status == TaskStatus.FAILED for task in workflow.tasks):
+                workflow.status = WorkflowStatus.FAILED
+                workflow.completed_at = recovered_at
+            elif all(task.status == TaskStatus.COMPLETED for task in workflow.tasks):
+                # Crash after the final task checkpoint but before final status.
+                workflow.status = WorkflowStatus.COMPLETED
+                workflow.completed_at = recovered_at
+            else:
+                workflow.status = WorkflowStatus.PENDING
+                workflow.completed_at = None
+
+            # update() commits the serialized tasks and status together, keeping
+            # completed results and the original creation/start times intact.
+            self.update(workflow)
+            return workflow
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def get_by_id(self, workflow_id: int) -> Optional[Workflow]:
         """
