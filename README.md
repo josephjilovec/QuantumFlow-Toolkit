@@ -49,3 +49,8 @@ Run `python -m pytest` from the root. Tests cover storage, task execution, HTTP 
 Cloud hardware execution, Rust scheduling, Docker and Kubernetes deployment are experimental and not validated by the local tests. Legacy IBMQ cloud execution is explicitly unsupported with the current Qiskit SDK; Cirq and PennyLane cloud adapters are historical/experimental. Cost estimates are illustrative, not provider pricing. Deployment is manual rather than triggered by a documentation or code update. Older prototype tests are preserved in tests/legacy and are not active acceptance tests.
 
 MIT license.
+
+### Execution safety and review
+A workflow ID is now single-execution: a conditional SQLite update claims pending work. Running, failed and completed workflows cannot be silently replayed; create a new ID after reviewing the original result. Interrupted runs remain running until a recovery policy is implemented; inspect persistent state rather than blindly retrying. Task results are persisted after each success. Optional scheduler output must preserve every task and its dependencies.
+
+The targeted dependency-light execution-ownership regression suite is `python -m unittest discover -s tests/python -p test_execution_safety_unittest.py -v`. See [engineering audit](docs/ENGINEERING_AUDIT_2026-12-31.md). Older production/deployment claims are historical and do not represent current independent validation.
