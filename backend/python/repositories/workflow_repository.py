@@ -169,6 +169,23 @@ class WorkflowRepository:
             logger.error(f"Error saving workflow: {str(e)}")
             raise DatabaseError(f"Failed to save workflow: {str(e)}")
     
+    def claim_pending(self, workflow_id: int, started_at: datetime) -> bool:
+        """Atomically transition a pending workflow to running.
+
+        Separate connections/processes compete on the same conditional UPDATE.
+        A running or terminal execution is never implicitly replayed.
+        """
+        try:
+            with self.conn:
+                cursor = self.conn.execute(
+                    "UPDATE workflows SET status=?, started_at=? WHERE id=? AND status=?",
+                    (WorkflowStatus.RUNNING.value, started_at.isoformat(), workflow_id,
+                     WorkflowStatus.PENDING.value),
+                )
+                return cursor.rowcount == 1
+        except sqlite3.Error as exc:
+            raise DatabaseError("Failed to claim workflow") from exc
+
     def get_by_id(self, workflow_id: int) -> Optional[Workflow]:
         """
         Get a workflow by ID.

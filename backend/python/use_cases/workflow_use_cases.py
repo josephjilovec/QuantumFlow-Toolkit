@@ -109,16 +109,20 @@ class WorkflowUseCases:
         Raises:
             WorkflowError: If workflow execution fails
         """
+        claimed = False
         try:
             # Load workflow
             workflow = self.workflow_repository.get_by_id(workflow_id)
             if not workflow:
                 raise WorkflowError(f"Workflow {workflow_id} not found")
             
-            # Update status
+            # Only the winner of a conditional database update may execute.
+            started_at = datetime.utcnow()
+            claimed = self.workflow_repository.claim_pending(workflow_id, started_at)
+            if not claimed:
+                raise WorkflowError("Workflow is not pending; create a new workflow to replay")
             workflow.status = WorkflowStatus.RUNNING
-            workflow.started_at = datetime.utcnow()
-            self.workflow_repository.update(workflow)
+            workflow.started_at = started_at
             
             # Schedule tasks if scheduler is available
             if self.scheduler:
@@ -128,9 +132,17 @@ class WorkflowUseCases:
                         max_latency=600.0,
                         max_budget=100.0
                     )
-                    # Reorder tasks based on scheduler output
+                    # Reject incomplete, duplicate, or dependency-violating scheduler output.
                     task_map = {task.id: task for task in workflow.tasks}
-                    workflow.tasks = [task_map[t.id] for t in prioritized_tasks]
+                    ids = [t.id for t in prioritized_tasks]
+                    if len(ids) != len(task_map) or set(ids) != set(task_map):
+                        raise ValueError("Scheduler did not return each task exactly once")
+                    seen = set()
+                    for task_id in ids:
+                        if not set(task_map[task_id].dependencies) <= seen:
+                            raise ValueError("Scheduler violated task dependency order")
+                        seen.add(task_id)
+                    workflow.tasks = [task_map[task_id] for task_id in ids]
                 except Exception as e:
                     logger.warning(f"Scheduler failed, using default order: {str(e)}")
             
@@ -165,6 +177,7 @@ class WorkflowUseCases:
                     task.result = result
                     task.completed_at = datetime.utcnow()
                     results[task.id] = result
+                    self.workflow_repository.update(workflow)
                     
                     logger.info(f"Task {task.id} completed successfully")
                     
@@ -189,12 +202,17 @@ class WorkflowUseCases:
             
         except (WorkflowError, TaskExecutionError):
             # Update workflow status to failed
-            if 'workflow' in locals() and workflow is not None:
+            if claimed:
                 workflow.status = WorkflowStatus.FAILED
+                workflow.completed_at = datetime.utcnow()
                 self.workflow_repository.update(workflow)
             raise
         except Exception as e:
             logger.error(f"Error executing workflow {workflow_id}: {str(e)}", exc_info=True)
+            if claimed:
+                workflow.status = WorkflowStatus.FAILED
+                workflow.completed_at = datetime.utcnow()
+                self.workflow_repository.update(workflow)
             raise WorkflowError(f"Failed to execute workflow: {str(e)}")
     
     def get_workflow_status(self, workflow_id: int) -> Optional[dict]:
