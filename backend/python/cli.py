@@ -118,5 +118,27 @@ def monitor_workflow(id: int):
         if 'repository' in locals():
             repository.close()
 
+@cli.command()
+@click.option('--id', type=int, required=True, help='Interrupted workflow ID')
+@click.option('--confirm-workers-stopped', is_flag=True,
+              help='Confirm all workers that could execute this workflow have been stopped')
+def recover_workflow(id: int, confirm_workers_stopped: bool):
+    """Recover a durable checkpoint without automatically replaying work."""
+    if not confirm_workers_stopped:
+        raise click.ClickException("Stop and verify all workflow workers before recovery")
+    repository = WorkflowRepository()
+    try:
+        # Recovery does not initialize a quantum backend or call any executor.
+        use_cases = WorkflowUseCases(repository, None, None)
+        result = use_cases.recover_interrupted_workflow(
+            id, workers_stopped=confirm_workers_stopped
+        )
+        click.echo(json.dumps(result, indent=2))
+    except Exception as e:
+        raise click.ClickException(str(e)) from e
+    finally:
+        repository.close()
+
+
 if __name__ == '__main__':
     cli()

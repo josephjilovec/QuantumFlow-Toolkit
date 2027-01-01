@@ -110,20 +110,33 @@ class WorkflowUseCases:
             WorkflowError: If workflow execution fails
         """
         claimed = False
+        workflow = None
         try:
-            # Load workflow
-            workflow = self.workflow_repository.get_by_id(workflow_id)
-            if not workflow:
-                raise WorkflowError(f"Workflow {workflow_id} not found")
-            
-            # Only the winner of a conditional database update may execute.
+            # Claim first, then load the current checkpoint: loading before
+            # claiming could use a stale snapshot if another worker recovered
+            # the workflow in the meantime.
             started_at = datetime.utcnow()
             claimed = self.workflow_repository.claim_pending(workflow_id, started_at)
             if not claimed:
-                raise WorkflowError("Workflow is not pending; create a new workflow to replay")
-            workflow.status = WorkflowStatus.RUNNING
-            workflow.started_at = started_at
-            
+                if not self.workflow_repository.get_by_id(workflow_id):
+                    raise WorkflowError(f"Workflow {workflow_id} not found")
+                raise WorkflowError("Workflow is not pending; recover an interrupted workflow explicitly")
+            workflow = self.workflow_repository.get_by_id(workflow_id)
+            if not workflow:
+                raise WorkflowError(f"Workflow {workflow_id} disappeared after claim")
+            # A recovered pending workflow may have durable completed tasks.
+            # Refuse an invalid checkpoint; never silently replay an unknown
+            # or failed execution.
+            completed_ids = {
+                t.id for t in workflow.tasks if t.status == TaskStatus.COMPLETED
+            }
+            if any(t.status not in (TaskStatus.PENDING, TaskStatus.COMPLETED)
+                   for t in workflow.tasks):
+                raise WorkflowError("Invalid checkpoint: running or failed task in pending workflow")
+            if any(t.status == TaskStatus.COMPLETED and
+                   not set(t.dependencies) <= completed_ids for t in workflow.tasks):
+                raise WorkflowError("Invalid checkpoint: completed task has incomplete dependency")
+
             # Schedule tasks if scheduler is available
             if self.scheduler:
                 try:
@@ -147,8 +160,13 @@ class WorkflowUseCases:
                     logger.warning(f"Scheduler failed, using default order: {str(e)}")
             
             # Execute tasks in order
-            results = {}
+            results = {
+                task.id: task.result for task in workflow.tasks
+                if task.status == TaskStatus.COMPLETED
+            }
             for task in workflow.tasks:
+                if task.status == TaskStatus.COMPLETED:
+                    continue
                 try:
                     # Check dependencies
                     if task.dependencies:
@@ -202,19 +220,34 @@ class WorkflowUseCases:
             
         except (WorkflowError, TaskExecutionError):
             # Update workflow status to failed
-            if claimed:
+            if claimed and workflow is not None:
                 workflow.status = WorkflowStatus.FAILED
                 workflow.completed_at = datetime.utcnow()
                 self.workflow_repository.update(workflow)
             raise
         except Exception as e:
             logger.error(f"Error executing workflow {workflow_id}: {str(e)}", exc_info=True)
-            if claimed:
+            if claimed and workflow is not None:
                 workflow.status = WorkflowStatus.FAILED
                 workflow.completed_at = datetime.utcnow()
                 self.workflow_repository.update(workflow)
             raise WorkflowError(f"Failed to execute workflow: {str(e)}")
     
+    def recover_interrupted_workflow(self, workflow_id: int, *, workers_stopped: bool) -> dict:
+        """Recover only with explicit operator confirmation of stopped workers."""
+        if workers_stopped is not True:
+            raise WorkflowError("Stop and verify all workflow workers before recovery")
+        workflow = self.workflow_repository.recover_interrupted(workflow_id, datetime.utcnow())
+        if workflow is None:
+            raise WorkflowError("Recovery requires an existing running workflow")
+        return {
+            "workflow_id": workflow.id,
+            "status": workflow.status.value,
+            "completed_tasks": [t.id for t in workflow.tasks if t.status == TaskStatus.COMPLETED],
+            "pending_tasks": [t.id for t in workflow.tasks if t.status == TaskStatus.PENDING],
+            "failed_tasks": [t.id for t in workflow.tasks if t.status == TaskStatus.FAILED],
+        }
+
     def get_workflow_status(self, workflow_id: int) -> Optional[dict]:
         """
         Get workflow status.

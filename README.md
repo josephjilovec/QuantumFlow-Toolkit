@@ -54,3 +54,47 @@ MIT license.
 A workflow ID is now single-execution: a conditional SQLite update claims pending work. Running, failed and completed workflows cannot be silently replayed; create a new ID after reviewing the original result. Interrupted runs remain running until a recovery policy is implemented; inspect persistent state rather than blindly retrying. Task results are persisted after each success. Optional scheduler output must preserve every task and its dependencies.
 
 The targeted dependency-light execution-ownership regression suite is `python -m unittest discover -s tests/python -p test_execution_safety_unittest.py -v`. See [engineering audit](docs/ENGINEERING_AUDIT_2026-12-31.md). Older production/deployment claims are historical and do not represent current independent validation.
+
+### Recovering an interrupted workflow (local SQLite)
+
+A worker can stop after writing a running checkpoint. QuantumFlow deliberately
+does **not** use elapsed time to assume a worker is dead. First stop and verify
+**all workers that could execute the workflow** (including other API or CLI
+processes). Back up the database, then inspect the workflow and explicitly
+recover it:
+
+```sh
+python -m backend.python.cli monitor-workflow --id 1
+python -m backend.python.cli recover-workflow --id 1 --confirm-workers-stopped
+```
+
+Recovery is a single SQLite transaction; it never invokes the task executor.
+
+- A checkpoint with only completed and pending tasks becomes pending. Run
+  `python -m backend.python.cli run-workflow --id 1` to continue; the completed
+  results are loaded from storage, and those tasks are not executed again.
+- If all tasks have durable completed results, recovery finalizes the workflow.
+- A task marked running has an unknown outcome: the worker may have performed
+  work but failed to persist its result. Recovery marks the workflow failed,
+  preserves completed results and labels the ambiguous task. Do not replay
+  until the operator independently reconciles its external outcome.
+- Recovery refuses pending or terminal workflows and requires an explicit
+  worker-stopped confirmation. Ordinary atomic execution claims still apply.
+
+This is an operator-driven checkpoint recovery mechanism, **not** distributed
+worker fencing, automatic timeout takeover, or a guarantee of exactly-once
+external effects. The worker-stopped flag is an assertion by the operator, not
+proof that a process has exited. Do not use it with any live worker. The
+original task outcomes remain available in the SQLite workflow record;
+recovery does not rerun or reset completed tasks.
+
+Try a deterministic local interruption (the demo uses a synthetic executor,
+not a quantum device):
+
+```sh
+python -m examples.interrupted_workflow
+python -m unittest discover -s tests/python -p 'test_workflow_recovery_unittest.py' -v
+```
+
+Expected demo: before restart, executor calls `[0]`; after recovery,
+calls `[0, 1]` and the workflow completes with both persisted results.
